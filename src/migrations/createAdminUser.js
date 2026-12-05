@@ -1,5 +1,6 @@
 const pool = require('../config/database');
 const bcrypt = require('bcryptjs');
+const { encrypt, blindIndex } = require('../utils/piiCrypto');
 
 async function createAdminUser() {
   try {
@@ -14,8 +15,8 @@ async function createAdminUser() {
 
     // Check if admin user already exists
     const existingUser = await pool.query(
-      'SELECT id, email, role FROM users WHERE email = $1',
-      [email]
+      'SELECT id, role FROM users WHERE email_index = $1',
+      [blindIndex('email', email)]
     );
 
     if (existingUser.rows.length > 0) {
@@ -41,18 +42,18 @@ async function createAdminUser() {
       let result;
       try {
         result = await pool.query(
-          `INSERT INTO users (email, password_hash, full_name, role, is_active, is_approved)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           RETURNING id, email, role`,
-          [email, passwordHash, fullName, 'admin', true, true]
+          `INSERT INTO users (email, email_index, password_hash, full_name, role, is_active, is_approved)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id, role`,
+          [encrypt(email), blindIndex('email', email), passwordHash, fullName, 'admin', true, true]
         );
       } catch (err) {
         if (err.message && err.message.includes('full_name')) {
           result = await pool.query(
-            `INSERT INTO users (email, password_hash, role, is_active, is_approved)
-             VALUES ($1, $2, $3, $4, $5)
-             RETURNING id, email, role`,
-            [email, passwordHash, 'admin', true, true]
+            `INSERT INTO users (email, email_index, password_hash, role, is_active, is_approved)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             RETURNING id, role`,
+            [encrypt(email), blindIndex('email', email), passwordHash, 'admin', true, true]
           );
         } else {
           throw err;
@@ -60,7 +61,7 @@ async function createAdminUser() {
       }
 
       console.log(`✅ Admin user created successfully:`);
-      console.log(`   Email: ${result.rows[0].email}`);
+      console.log(`   Email: ${email}`);
       console.log(`   Role: ${result.rows[0].role}`);
     }
 

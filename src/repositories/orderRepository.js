@@ -1,4 +1,6 @@
 const pool = require('../config/database');
+const { toUsStateCode } = require('../utils/usState');
+const { decrypt, decryptOrder, encryptGuestCheckout } = require('../utils/piiCrypto');
 
 const SQL = {
   INSERT_ORDER_FULL: `INSERT INTO orders (user_id, order_number, total_amount, shipping_address_id, 
@@ -461,8 +463,7 @@ const SQL = {
          RETURNING *`,
   /** Freeze where the order ships (pickup store, guest snapshot, or address book row) for sales tax nexus. */
   SNAPSHOT_ORDER_SHIP_TO: `UPDATE orders o
-       SET shipping_address_snapshot = src.addr,
-           ship_to_state = ns.code
+       SET shipping_address_snapshot = src.addr
        FROM (
          SELECT o2.id,
            COALESCE(
@@ -482,11 +483,10 @@ const SQL = {
          LEFT JOIN addresses sa ON sa.id = o2.shipping_address_id
          WHERE o2.id = $1
        ) src
-       LEFT JOIN nexus_states ns
-         ON ns.code = upper(trim(src.addr ->> 'state'))
-         OR lower(ns.name) = lower(trim(src.addr ->> 'state'))
        WHERE o.id = src.id
-         AND src.addr IS NOT NULL`,
+         AND src.addr IS NOT NULL
+       RETURNING src.addr ->> 'state' AS state`,
+  SET_SHIP_TO_STATE: `UPDATE orders SET ship_to_state = (SELECT code FROM nexus_states WHERE code = $2) WHERE id = $1`,
   INSERT_ORDER_ITEM_ADMIN_WITH_JOB: `INSERT INTO order_items (order_id, product_id, product_name, job_name, quantity, unit_price, total_price, image_url, width_inches, height_inches, selected_modifiers, selection_mode, graphic_scenario_enabled, modifier_total, base_unit_price, purchase_option_key, purchase_option_label)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16, $17)`,
   INSERT_ORDER_ITEM_ADMIN_NO_JOB: `INSERT INTO order_items (order_id, product_id, product_name, quantity, unit_price, total_price, image_url, width_inches, height_inches, selected_modifiers, selection_mode, graphic_scenario_enabled, modifier_total, base_unit_price, purchase_option_key, purchase_option_label)
@@ -638,6 +638,12 @@ const SQL = {
       GROUP BY o.id, u.email, u.full_name`,
 };
 
+/** The address lines are encrypted, so the state code is worked out here rather than in SQL. */
+async function snapshotOrderShipTo(client, orderId) {
+  const { rows } = await client.query(SQL.SNAPSHOT_ORDER_SHIP_TO, [orderId]);
+  if (rows[0]) await client.query(SQL.SET_SHIP_TO_STATE, [orderId, toUsStateCode(decrypt(rows[0].state))]);
+}
+
 function itemImageUrlFromBody(item) {
   return item.image_url || item.product_image || item.productImage || null;
 }
@@ -676,7 +682,7 @@ async function createOrderWithItems({
       billingAddressId,
       paymentMethod,
       notes,
-      guestCheckout,
+      encryptGuestCheckout(guestCheckout),
       'awaiting_artwork',
     ]);
     const order = orderResult.rows[0];
@@ -708,10 +714,10 @@ async function createOrderWithItems({
         item.discount_amount ?? item.discountAmount ?? 0,
       ]);
     }
-    await client.query(SQL.SNAPSHOT_ORDER_SHIP_TO, [order.id]);
+    await snapshotOrderShipTo(client, order.id);
     await client.query('COMMIT');
     const completeOrder = await pool.query(SQL.SELECT_ORDER_WITH_ITEMS_AGG, [order.id]);
-    return completeOrder.rows[0];
+    return decryptOrder(completeOrder.rows[0]);
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -726,7 +732,7 @@ async function createOrderWithItems({
  */
 function normalizeUserOrderRows(rows) {
   return rows.map((order) => {
-    const o = { ...order };
+    const o = decryptOrder(order);
     if (!o.items || !Array.isArray(o.items)) {
       o.items = [];
     } else {
@@ -785,7 +791,8 @@ async function findAllOrdersAdmin(opts = {}) {
   } else {
     result = await pool.query(SQL.ALL_ORDERS_ADMIN, [limit, offset]);
   }
-  return normalizeUserOrderRows(result.rows);
+  // The list only shows user_email and user_name, so the guest details are not decrypted.
+  return normalizeUserOrderRows(result.rows.map((order) => ({ ...order, guest_checkout: undefined })));
 }
 
 /**
@@ -803,7 +810,7 @@ async function findOrderByIdAdmin(orderId) {
     }
   }
   if (result.rows.length === 0) return null;
-  const order = result.rows[0];
+  const order = decryptOrder(result.rows[0]);
   if (!order.items || !Array.isArray(order.items)) {
     order.items = [];
   } else {
@@ -827,7 +834,7 @@ async function findOrderForNotification(orderId) {
   const id = parseInt(String(orderId), 10);
   if (!Number.isFinite(id) || id <= 0) return null;
   const result = await pool.query(SQL.ORDER_NOTIFICATION_CONTEXT, [id]);
-  const order = result.rows[0] ?? null;
+  const order = decryptOrder(result.rows[0]);
   if (!order) return null;
   if (!Array.isArray(order.items)) order.items = [];
   order.id = parseInt(order.id, 10);
@@ -836,7 +843,7 @@ async function findOrderForNotification(orderId) {
 
 async function updateOrderStatusById(orderId, statusLower) {
   const result = await pool.query(SQL.UPDATE_ORDER_STATUS, [statusLower, orderId]);
-  return result.rows[0] ?? null;
+  return decryptOrder(result.rows[0]) ?? null;
 }
 
 /**
@@ -1010,7 +1017,7 @@ async function maybeAdvanceOrderItemToProcessingAfterArtwork(orderId, itemId) {
  */
 async function updateOrderTrackingIdById(orderId, trackingId) {
   const result = await pool.query(SQL.UPDATE_ORDER_TRACKING_ID, [trackingId, orderId]);
-  return result.rows[0] ?? null;
+  return decryptOrder(result.rows[0]) ?? null;
 }
 
 async function updateOrderAfterFedexShipmentCreated(orderId, payload) {
@@ -1309,7 +1316,7 @@ async function createPendingStripeOrderWithItems({
       'stripe',
       'pending',
       'Checkout via Stripe',
-      guestCheckout,
+      encryptGuestCheckout(guestCheckout),
       guestTrackingTokenHash,
       guestTrackingTokenCipher,
       guestTrackingTokenHash ? new Date().toISOString() : null,
@@ -1366,7 +1373,7 @@ async function createPendingStripeOrderWithItems({
         ]);
       }
     }
-    await client.query(SQL.SNAPSHOT_ORDER_SHIP_TO, [orderId]);
+    await snapshotOrderShipTo(client, orderId);
     await client.query('COMMIT');
     return { orderId, orderNumber: order.order_number };
   } catch (e) {
@@ -1535,7 +1542,7 @@ async function markOrderRefunded({
     suffix,
     orderId,
   ]);
-  return result.rows[0] ?? null;
+  return decryptOrder(result.rows[0]) ?? null;
 }
 
 module.exports = {

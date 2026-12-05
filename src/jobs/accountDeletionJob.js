@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const pool = require('../config/database');
+const { blindIndex } = require('../utils/piiCrypto');
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -13,9 +14,11 @@ async function anonymizeUser(client, userId) {
     await client.query(
       `UPDATE users SET
          email = $1,
+         email_index = $4,
          password_hash = $2,
          full_name = 'Deleted User',
          telephone = NULL,
+         telephone_last4 = NULL,
          hear_about_us = NULL,
          newsletter = false,
          profile_image = NULL,
@@ -24,7 +27,7 @@ async function anonymizeUser(client, userId) {
          deletion_scheduled_at = NULL,
          updated_at = CURRENT_TIMESTAMP
        WHERE id = $3`,
-      [anonEmail, passwordHash, userId]
+      [anonEmail, passwordHash, userId, blindIndex('email', anonEmail)]
     );
   } catch (err) {
     // Older DBs may lack some optional columns
@@ -32,15 +35,17 @@ async function anonymizeUser(client, userId) {
       await client.query(
         `UPDATE users SET
            email = $1,
+           email_index = $4,
            password_hash = $2,
            telephone = NULL,
+           telephone_last4 = NULL,
            newsletter = false,
            is_active = false,
            deletion_requested_at = NULL,
            deletion_scheduled_at = NULL,
            updated_at = CURRENT_TIMESTAMP
          WHERE id = $3`,
-        [anonEmail, passwordHash, userId]
+        [anonEmail, passwordHash, userId, blindIndex('email', anonEmail)]
       );
     } else {
       throw err;

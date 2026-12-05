@@ -1,4 +1,5 @@
 const pool = require('../config/database');
+const { decrypt } = require('../utils/piiCrypto');
 
 const SQL = {
   INSERT_ITEM: `INSERT INTO cart_items (user_id, guest_session_id, item_data) VALUES ($1, $2, $3::jsonb) RETURNING *`,
@@ -41,7 +42,7 @@ function mapRowToAdminCartItem(row) {
   return {
     id: String(row.id),
     userId: row.user_id,
-    userEmail: row.user_email,
+    userEmail: decrypt(row.user_email),
     userName: row.user_name,
     ...row.item_data,
     createdAt: row.created_at,

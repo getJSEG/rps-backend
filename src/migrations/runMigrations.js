@@ -22,6 +22,11 @@ function getSqlMigrationFiles(migrationsDir) {
     ['updateTables.sql', 1],
     ['addShippingRatesAndOrderShipping.sql', 2],
     ['addFreeShippingSettings.sql', 3],
+    // These create tables and columns that other files need.
+    ['addProductModifiersPhase1.sql', 4],
+    ['addHardwareTemplates.sql', 5],
+    ['zzAddGraphicScenarioModeScope.sql', 6],
+    ['zzAddDesignTemplatesAndDesigns.sql', 7],
   ]);
 
   return files.sort((a, b) => {

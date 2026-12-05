@@ -19,9 +19,9 @@ function readFrom() {
   return (process.env.EMAIL_FROM || process.env.RESEND_FROM_EMAIL || process.env.SMTP_FROM || '').trim();
 }
 
-function logFailure(event, recipient, result) {
+function logFailure(event, result) {
   console.warn(
-    `[email] ${event} not sent to ${recipient || '(no recipient)'}:`,
+    `[email] ${event} not sent:`,
     result?.error || 'unknown error',
     result?.body ? JSON.stringify(result.body) : ''
   );
@@ -35,7 +35,7 @@ async function sendRaw({ to, subject, html, text, event = 'email' }) {
   const recipient = String(to || '').trim().toLowerCase();
   if (!recipient) {
     const result = { sent: false, error: 'no recipient', event };
-    logFailure(event, recipient, result);
+    logFailure(event, result);
     return result;
   }
   const from = readFrom() || `no-reply@localhost`;
@@ -43,7 +43,7 @@ async function sendRaw({ to, subject, html, text, event = 'email' }) {
   const key = (process.env.RESEND_API_KEY || '').trim();
   if (!key) {
     const result = { sent: false, error: 'RESEND_API_KEY not set', event };
-    logFailure(event, recipient, result);
+    logFailure(event, result);
     return result;
   }
   try {
@@ -60,10 +60,10 @@ async function sendRaw({ to, subject, html, text, event = 'email' }) {
     });
     if (error) {
       const result = { sent: false, error: error.message || 'resend failed', body: error, event };
-      logFailure(event, recipient, result);
+      logFailure(event, result);
       return result;
     }
-    console.log('[EMAIL]', event, 'sent to', recipient, '| Resend ID:', data?.id || null);
+    console.log('[EMAIL]', event, 'sent | Resend ID:', data?.id || null);
     return {
       sent: true,
       id: data?.id || null,
@@ -71,7 +71,7 @@ async function sendRaw({ to, subject, html, text, event = 'email' }) {
     };
   } catch (err) {
     const result = { sent: false, error: String(err.message || err), event };
-    logFailure(event, recipient, result);
+    logFailure(event, result);
     return result;
   }
 }
