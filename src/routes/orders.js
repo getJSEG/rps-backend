@@ -25,10 +25,11 @@ const {
 } = require('../controllers/orderController');
 const { authenticateToken, optionalAuth, requireAdmin } = require('../middleware/auth');
 const { uploadArtworkFile, uploadGuestArtworkFile } = require('../middleware/upload');
+const { sensitiveLimiter } = require('../middleware/rateLimit');
 
 router.post('/', optionalAuth, createOrder);
-router.post('/create-payment-intent', optionalAuth, createOrderWithPaymentIntent);
-router.post('/confirm-stripe-payment', optionalAuth, confirmStripePayment);
+router.post('/create-payment-intent', sensitiveLimiter(), optionalAuth, createOrderWithPaymentIntent);
+router.post('/confirm-stripe-payment', sensitiveLimiter(), optionalAuth, confirmStripePayment);
 router.get('/guest/:id', getGuestOrderByIdWithToken);
 router.post('/guest/:id/request-cancellation', requestGuestOrderCancellation);
 router.post('/guest/:id/items/:itemId/request-cancellation', requestGuestOrderItemCancellation);
