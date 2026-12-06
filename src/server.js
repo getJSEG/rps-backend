@@ -302,6 +302,8 @@ const helpCenterRoutes = require('./routes/helpCenter');
 const nexusRoutes = require('./routes/nexus');
 
 const app = express();
+// Railway sits behind one proxy; trust it so req.ip is the real client IP (needed for rate limiting).
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 8080;
 
 // CORS: must run first. Allow all origins so Vercel/localhost work.
@@ -332,6 +334,10 @@ const { handleStripeWebhook } = require('./controllers/orderController');
 app.use('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleStripeWebhook);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Global rate limit for all API routes (tier limits for auth/payments/uploads are in the routes).
+const { globalLimiter } = require('./middleware/rateLimit');
+app.use('/api', globalLimiter());
 
 // Serve uploaded files (employee profile images - multer saves to backend/uploads/employees)
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));

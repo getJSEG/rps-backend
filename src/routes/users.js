@@ -9,10 +9,11 @@ const {
   getDeletionStatus,
 } = require('../controllers/userController');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
+const { authLimiter } = require('../middleware/rateLimit');
 
 router.get('/admin/all', authenticateToken, requireAdmin, getAllRegisteredUsers);
 router.put('/profile', authenticateToken, updateProfile);
-router.put('/password', authenticateToken, changePassword);
+router.put('/password', authLimiter(), authenticateToken, changePassword);
 router.post('/delete-account', authenticateToken, requestAccountDeletion);
 router.post('/cancel-deletion', authenticateToken, cancelAccountDeletion);
 router.get('/deletion-status', authenticateToken, getDeletionStatus);

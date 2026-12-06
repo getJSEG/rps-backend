@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticateTokenOrGuestSession } = require('../middleware/auth');
 const { uploadDesignFile } = require('../middleware/upload');
+const { sensitiveLimiter } = require('../middleware/rateLimit');
 const {
   createDesign,
   updateDesign,
@@ -21,10 +22,10 @@ const acceptDesignFiles = (req, res, next) => {
   });
 };
 
-router.post('/', authenticateTokenOrGuestSession, acceptDesignFiles, createDesign);
+router.post('/', sensitiveLimiter(), authenticateTokenOrGuestSession, acceptDesignFiles, createDesign);
 router.get('/:id', authenticateTokenOrGuestSession, getDesign);
 router.get('/:id/original', authenticateTokenOrGuestSession, getDesignOriginal);
-router.put('/:id', authenticateTokenOrGuestSession, acceptDesignFiles, updateDesign);
+router.put('/:id', sensitiveLimiter(), authenticateTokenOrGuestSession, acceptDesignFiles, updateDesign);
 router.post('/:id/approve', authenticateTokenOrGuestSession, approveDesign);
 
 module.exports = router;
