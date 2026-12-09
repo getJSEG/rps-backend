@@ -149,8 +149,16 @@ const getTrackingForOrder = async (req, res) => {
   }
 };
 
+const getLabelForOrder = (req, res) => {
+  const orderId = parseInt(String(req.params.orderId || ''), 10);
+  res.sendFile(`${orderId}.pdf`, { root: fedexService.LABELS_DIR }, (err) => {
+    if (err && !res.headersSent) res.status(404).json({ message: 'Label not found' });
+  });
+};
+
 module.exports = {
   getFedexRates,
   createShipmentForOrder,
   getTrackingForOrder,
+  getLabelForOrder,
 };

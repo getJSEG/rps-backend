@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const pool = require('../config/database');
 const STRONG_PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d).+$/;
 const { sendPasswordChangedEmail } = require('../services/emailService');
+const { encrypt, decrypt, last4, decryptFields } = require('../utils/piiCrypto');
 
 const DELETION_GRACE_DAYS = 30;
 
@@ -19,14 +20,15 @@ const updateProfile = async (req, res) => {
       `UPDATE users 
        SET full_name = COALESCE($1, full_name),
            telephone = COALESCE($2, telephone),
-           newsletter = COALESCE($3, newsletter),
+           telephone_last4 = COALESCE($3, telephone_last4),
+           newsletter = COALESCE($4, newsletter),
            updated_at = CURRENT_TIMESTAMP
-       WHERE id = $4
+       WHERE id = $5
        RETURNING id, email, full_name, telephone, newsletter, role, is_active, is_approved`,
-      [fullName, telephone, newsletter, userId]
+      [fullName, encrypt(telephone), last4(telephone), newsletter, userId]
     );
 
-    res.json({ user: result.rows[0] });
+    res.json({ user: decryptFields(result.rows[0]) });
   } catch (error) {
     console.error('Update profile error:', error);
     res.status(500).json({ message: 'Failed to update profile' });
@@ -44,7 +46,7 @@ const getAllRegisteredUsers = async (req, res) => {
        ORDER BY created_at DESC`
     );
 
-    res.json({ users: result.rows });
+    res.json({ users: result.rows.map(decryptFields) });
   } catch (error) {
     console.error('Get registered users error:', error);
     res.status(500).json({ message: 'Failed to get registered users' });
@@ -88,7 +90,7 @@ const changePassword = async (req, res) => {
     // Notify user (best-effort)
     try {
       const r = await pool.query('SELECT email FROM users WHERE id = $1', [userId]);
-      const email = r.rows[0]?.email;
+      const email = decrypt(r.rows[0]?.email);
       if (email) {
         sendPasswordChangedEmail(email).catch((e) => console.warn('[user] password changed email failed', e && e.message ? e.message : e));
       }

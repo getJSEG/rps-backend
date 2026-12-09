@@ -1,4 +1,5 @@
 const pool = require('../config/database');
+const { ADDRESS_COLUMNS, addressValues, decryptFields } = require('../utils/piiCrypto');
 
 function coerceBooleanDefault(v) {
   if (v === true || v === 1) return true;
@@ -32,7 +33,7 @@ const getAddresses = async (req, res) => {
       result = await pool.query(orderSql, [userId]);
       rows = result.rows;
     }
-    res.json({ addresses: rows });
+    res.json({ addresses: rows.map(decryptFields) });
   } catch (error) {
     console.error('Get addresses error:', error);
     res.status(500).json({ message: 'Failed to fetch addresses' });
@@ -54,13 +55,19 @@ const createAddress = async (req, res) => {
     }
 
     const result = await pool.query(
-      `INSERT INTO addresses (user_id, street_address, address_line2, city, state, postcode, country, is_default, address_type)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `INSERT INTO addresses (user_id, country, is_default, address_type, ${ADDRESS_COLUMNS.join(', ')})
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        RETURNING *`,
-      [userId, streetAddress, addressLine2 || null, city, state, postcode, country || 'United States', wantsDefault, addressType || 'billing']
+      [
+        userId,
+        country || 'United States',
+        wantsDefault,
+        addressType || 'billing',
+        ...addressValues({ street_address: streetAddress, address_line2: addressLine2 || null, city, state, postcode }),
+      ]
     );
 
-    res.status(201).json({ address: result.rows[0] });
+    res.status(201).json({ address: decryptFields(result.rows[0]) });
   } catch (error) {
     console.error('Create address error:', error);
     res.status(500).json({ message: 'Failed to create address' });
@@ -91,7 +98,7 @@ const setAddressDefault = async (req, res) => {
       [addressId, userId]
     );
 
-    res.json({ address: result.rows[0] });
+    res.json({ address: decryptFields(result.rows[0]) });
   } catch (error) {
     console.error('Set default address error:', error);
     res.status(500).json({ message: 'Failed to set default address' });
@@ -123,25 +130,21 @@ const updateAddress = async (req, res) => {
 
     const result = await pool.query(
       `UPDATE addresses 
-       SET street_address = $1, address_line2 = $2, city = $3, state = $4, postcode = $5, 
-           country = $6, is_default = $7, address_type = $8, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $9 AND user_id = $10
+       SET country = $1, is_default = $2, address_type = $3, updated_at = CURRENT_TIMESTAMP,
+           ${ADDRESS_COLUMNS.map((column, i) => `${column} = $${i + 6}`).join(', ')}
+       WHERE id = $4 AND user_id = $5
        RETURNING *`,
       [
-        streetAddress,
-        addressLine2 || null,
-        city,
-        state,
-        postcode,
         country || 'United States',
         wantsDefault,
         addressType || 'billing',
         addressId,
         userId,
+        ...addressValues({ street_address: streetAddress, address_line2: addressLine2 || null, city, state, postcode }),
       ]
     );
 
-    res.json({ address: result.rows[0] });
+    res.json({ address: decryptFields(result.rows[0]) });
   } catch (error) {
     console.error('Update address error:', error);
     res.status(500).json({ message: 'Failed to update address' });

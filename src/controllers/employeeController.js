@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const pool = require('../config/database');
 const { uploadFromBuffer, deleteManyByUrl, isConfigured: spacesConfigured } = require('../utils/spaces');
+const { encrypt, blindIndex, last4, decryptFields } = require('../utils/piiCrypto');
 const STRONG_PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d).+$/;
 
 const FIELDS = 'id, email, full_name, telephone, role, is_active, is_approved, profile_image, hire_date, created_at, updated_at';
@@ -40,7 +41,7 @@ const getAll = async (req, res) => {
         throw queryErr;
       }
     }
-    res.json({ employees: result.rows });
+    res.json({ employees: result.rows.map(decryptFields) });
   } catch (error) {
     console.error('Get employees error:', error);
     res.status(500).json({
@@ -79,7 +80,7 @@ const getById = async (req, res) => {
     if (result.rows.length === 0) {
       return res.status(404).json({ message: 'Employee not found' });
     }
-    res.json({ employee: result.rows[0] });
+    res.json({ employee: decryptFields(result.rows[0]) });
   } catch (error) {
     console.error('Get employee error:', error);
     res.status(500).json({ message: 'Failed to fetch employee' });
@@ -102,7 +103,7 @@ const create = async (req, res) => {
     }
     const safeRole = role === 'admin' ? 'admin' : 'employee';
 
-    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+    const existing = await pool.query('SELECT id FROM users WHERE email_index = $1', [blindIndex('email', email)]);
     if (existing.rows.length > 0) {
       return res.status(400).json({ message: 'An account with this email already exists' });
     }
@@ -112,19 +113,19 @@ const create = async (req, res) => {
 
     try {
       const result = await pool.query(
-        `INSERT INTO users (email, password_hash, full_name, telephone, role, is_active, is_approved, profile_image, hire_date)
-         VALUES ($1, $2, $3, $4, $5, true, true, $6, $7)
+        `INSERT INTO users (email, email_index, password_hash, full_name, telephone, telephone_last4, role, is_active, is_approved, profile_image, hire_date)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, true, true, $8, $9)
          RETURNING ${FIELDS}`,
-        [email, passwordHash, full_name, telephone || null, safeRole, profile_image || null, hire_date || null]
+        [encrypt(email), blindIndex('email', email), passwordHash, full_name, encrypt(telephone || null), last4(telephone), safeRole, profile_image || null, hire_date || null]
       );
       row = result.rows[0];
     } catch (insertErr) {
       if (insertErr.message && insertErr.message.includes('does not exist')) {
         const result = await pool.query(
-          `INSERT INTO users (email, password_hash, full_name, telephone, role, is_active, is_approved)
-           VALUES ($1, $2, $3, $4, $5, true, true)
+          `INSERT INTO users (email, email_index, password_hash, full_name, telephone, telephone_last4, role, is_active, is_approved)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, true, true)
            RETURNING ${FIELDS_MINIMAL}`,
-          [email, passwordHash, full_name, telephone || null, safeRole]
+          [encrypt(email), blindIndex('email', email), passwordHash, full_name, encrypt(telephone || null), last4(telephone), safeRole]
         );
         row = { ...result.rows[0], profile_image: null, hire_date: null };
       } else {
@@ -132,7 +133,7 @@ const create = async (req, res) => {
       }
     }
 
-    res.status(201).json({ employee: row });
+    res.status(201).json({ employee: decryptFields(row) });
   } catch (error) {
     console.error('Create employee error:', error);
     res.status(500).json({ message: 'Failed to create employee' });
@@ -168,7 +169,7 @@ const update = async (req, res) => {
     }
 
     if (email) {
-      const duplicate = await pool.query('SELECT id FROM users WHERE email = $1 AND id != $2', [email, id]);
+      const duplicate = await pool.query('SELECT id FROM users WHERE email_index = $1 AND id != $2', [blindIndex('email', email), id]);
       if (duplicate.rows.length > 0) {
         return res.status(400).json({ message: 'Another user already has this email' });
       }
@@ -184,14 +185,14 @@ const update = async (req, res) => {
       idx++;
     }
     if (email !== undefined) {
-      query += `, email = $${idx}`;
-      params.push(email);
-      idx++;
+      query += `, email = $${idx}, email_index = $${idx + 1}`;
+      params.push(encrypt(email), blindIndex('email', email));
+      idx += 2;
     }
     if (telephone !== undefined) {
-      query += `, telephone = $${idx}`;
-      params.push(telephone);
-      idx++;
+      query += `, telephone = $${idx}, telephone_last4 = $${idx + 1}`;
+      params.push(encrypt(telephone), last4(telephone));
+      idx += 2;
     }
     if (is_active !== undefined) {
       query += `, is_active = $${idx}`;
@@ -241,8 +242,8 @@ const update = async (req, res) => {
         const minParams = [];
         let i = 1;
         if (full_name !== undefined) { minimalQuery += `, full_name = $${i}`; minParams.push(full_name); i++; }
-        if (email !== undefined) { minimalQuery += `, email = $${i}`; minParams.push(email); i++; }
-        if (telephone !== undefined) { minimalQuery += `, telephone = $${i}`; minParams.push(telephone); i++; }
+        if (email !== undefined) { minimalQuery += `, email = $${i}, email_index = $${i + 1}`; minParams.push(encrypt(email), blindIndex('email', email)); i += 2; }
+        if (telephone !== undefined) { minimalQuery += `, telephone = $${i}, telephone_last4 = $${i + 1}`; minParams.push(encrypt(telephone), last4(telephone)); i += 2; }
         if (is_active !== undefined) { minimalQuery += `, is_active = $${i}`; minParams.push(!!is_active); i++; }
         if (is_approved !== undefined) { minimalQuery += `, is_approved = $${i}`; minParams.push(!!is_approved); i++; }
         if (role === 'admin' || role === 'employee') { minimalQuery += `, role = $${i}`; minParams.push(role); i++; }
@@ -270,7 +271,7 @@ const update = async (req, res) => {
     if (profile_image !== undefined && existingProfileImage && existingProfileImage !== row.profile_image) {
       await deleteManyByUrl([existingProfileImage]);
     }
-    res.json({ employee: row });
+    res.json({ employee: decryptFields(row) });
   } catch (error) {
     console.error('Update employee error:', error);
     res.status(500).json({ message: 'Failed to update employee' });
@@ -304,7 +305,7 @@ const remove = async (req, res) => {
     }
 
     await deleteManyByUrl([result.rows[0].profile_image]);
-    res.json({ message: 'Employee deleted successfully', employee: result.rows[0] });
+    res.json({ message: 'Employee deleted successfully', employee: decryptFields(result.rows[0]) });
   } catch (error) {
     console.error('Delete employee error:', error);
     res.status(500).json({ message: 'Failed to delete employee' });

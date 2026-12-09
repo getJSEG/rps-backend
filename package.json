@@ -14,6 +14,7 @@
     "migrate:pricing": "node src/migrations/runAddPricingColumns.js",
     "migrate:employees": "node src/migrations/runEmployeeColumns.js",
     "migrate:retail-customers": "node src/migrations/runRetailCustomers.js",
+    "encrypt:pii": "node src/migrations/encryptExistingPii.js",
     "seed": "node src/migrations/seed.js",
     "seed:modifiers": "node src/migrations/seedModifiers.js",
     "seed-subcategory-products": "node src/migrations/seedSubcategoryProducts.js",

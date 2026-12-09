@@ -25,7 +25,7 @@ function mapUserRow(row) {
 async function loadUserById(userId) {
   try {
     return await pool.query(
-      `SELECT id, email, full_name, company_name, role, is_active,
+      `SELECT id, full_name, company_name, role, is_active,
               deletion_requested_at, deletion_scheduled_at
        FROM users WHERE id = $1`,
       [userId]
@@ -35,14 +35,14 @@ async function loadUserById(userId) {
       if (/deletion_requested_at|deletion_scheduled_at/i.test(err.message)) {
         try {
           return await pool.query(
-            `SELECT id, email, full_name, company_name, role, is_active
+            `SELECT id, full_name, company_name, role, is_active
              FROM users WHERE id = $1`,
             [userId]
           );
         } catch (err2) {
           if (err2.message && err2.message.includes('does not exist')) {
             return pool.query(
-              `SELECT id, email, full_name, role, is_active FROM users WHERE id = $1`,
+              `SELECT id, full_name, role, is_active FROM users WHERE id = $1`,
               [userId]
             );
           }
@@ -50,7 +50,7 @@ async function loadUserById(userId) {
         }
       }
       return pool.query(
-        `SELECT id, email, full_name, role, is_active FROM users WHERE id = $1`,
+        `SELECT id, full_name, role, is_active FROM users WHERE id = $1`,
         [userId]
       );
     }

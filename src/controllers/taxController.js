@@ -1,4 +1,5 @@
 const pool = require('../config/database');
+const { decryptFields } = require('../utils/piiCrypto');
 const { computeDynamicTaxAndTotal, normalizeZip5 } = require('../services/taxService');
 
 function parseMoney(value) {
@@ -18,7 +19,7 @@ async function findDefaultAddressForUser(userId) {
      LIMIT 1`,
     [userId]
   );
-  return result.rows[0] ?? null;
+  return decryptFields(result.rows[0]) ?? null;
 }
 
 async function estimateTax(req, res) {

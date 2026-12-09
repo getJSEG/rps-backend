@@ -271,6 +271,14 @@ async function ensureEmployeeColumns() {
   } catch (err) {
     console.warn('addShippingTierDiscounts:', err.message);
   }
+  try {
+    const piiPath = path.join(__dirname, 'migrations', 'addPiiEncryption.sql');
+    if (fs.existsSync(piiPath)) {
+      await pool.query(fs.readFileSync(piiPath, 'utf8'));
+    }
+  } catch (err) {
+    console.warn('addPiiEncryption:', err.message);
+  }
 }
 
 // Import routes
@@ -340,6 +348,11 @@ const { globalLimiter } = require('./middleware/rateLimit');
 app.use('/api', globalLimiter());
 
 // Serve uploaded files (employee profile images - multer saves to backend/uploads/employees)
+// Shipping labels show customer addresses: admins get them from /api/fedex/shipments/:orderId/label instead.
+app.use('/uploads', (req, res, next) => {
+  const isLabel = /^\/labels(\/|$)/i.test(path.posix.normalize(decodeURIComponent(req.path)));
+  return isLabel ? res.status(404).json({ message: 'Not found' }) : next();
+});
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
 // Root route - so Railway / browser GET / does not return 404

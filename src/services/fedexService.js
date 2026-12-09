@@ -860,12 +860,13 @@ function packagesFromOrderItems(items) {
   ];
 }
 
+const LABELS_DIR = path.join(__dirname, '..', '..', 'uploads', 'labels');
+
 async function saveFedexLabelPdf(orderId, base64Pdf) {
-  const dir = path.join(__dirname, '..', '..', 'uploads', 'labels');
-  await fs.mkdir(dir, { recursive: true });
-  const file = path.join(dir, `${orderId}.pdf`);
+  await fs.mkdir(LABELS_DIR, { recursive: true });
+  const file = path.join(LABELS_DIR, `${orderId}.pdf`);
   await fs.writeFile(file, Buffer.from(String(base64Pdf || ''), 'base64'));
-  return `/uploads/labels/${orderId}.pdf`;
+  return `/api/fedex/shipments/${orderId}/label`;
 }
 
 async function createShipment(order) {
@@ -963,5 +964,6 @@ module.exports = {
   ensureDefaultShipperStoreAddress,
   createShipment,
   trackShipment,
+  LABELS_DIR,
   saveFedexLabelPdf,
 };

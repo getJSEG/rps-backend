@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const pool = require('../config/database');
 const { generateToken } = require('../utils/jwt');
 const { sendPasswordResetEmail, sendPasswordChangedEmail } = require('../services/emailService');
+const { ADDRESS_COLUMNS, addressValues, encrypt, decrypt, blindIndex, last4, decryptFields } = require('../utils/piiCrypto');
 const STRONG_PASSWORD_REGEX = /^(?=.*[A-Z])(?=.*\d).+$/;
 
 const register = async (req, res) => {
@@ -55,8 +56,8 @@ const register = async (req, res) => {
 
     // Check if user exists
     const existingUser = await pool.query(
-      'SELECT id FROM users WHERE email = $1',
-      [email]
+      'SELECT id FROM users WHERE email_index = $1',
+      [blindIndex('email', email)]
     );
 
     if (existingUser.rows.length > 0) {
@@ -73,20 +74,24 @@ const register = async (req, res) => {
 
       // Create user
       const userResult = await client.query(
-        `INSERT INTO users (email, password_hash, full_name, hear_about_us, telephone, newsletter, role, is_approved)
-         VALUES ($1, $2, $3, $4, $5, $6, 'customer', true)
+        `INSERT INTO users (email, email_index, password_hash, full_name, hear_about_us, telephone, telephone_last4, newsletter, role, is_approved)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'customer', true)
          RETURNING id, email, full_name, role, is_active, is_approved`,
-        [email, passwordHash, fullName, hearAboutUs, telephone, newsletter || false]
+        [encrypt(email), blindIndex('email', email), passwordHash, fullName, hearAboutUs, encrypt(telephone), last4(telephone), newsletter || false]
       );
 
-      const user = userResult.rows[0];
+      const user = decryptFields(userResult.rows[0]);
 
       // Create default billing address
       if (streetAddress && city && state && postcode) {
         await client.query(
-          `INSERT INTO addresses (user_id, street_address, address_line2, city, state, postcode, country, is_default, address_type)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'billing')`,
-          [user.id, streetAddress, addressLine2 || null, city, state, postcode, 'United States']
+          `INSERT INTO addresses (user_id, country, ${ADDRESS_COLUMNS.join(', ')}, is_default, address_type)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, 'billing')`,
+          [
+            user.id,
+            'United States',
+            ...addressValues({ street_address: streetAddress, address_line2: addressLine2 || null, city, state, postcode }),
+          ]
         );
       }
 
@@ -101,9 +106,19 @@ const register = async (req, res) => {
 
       if (finalShippingStreetAddress && finalShippingCity && finalShippingState && finalShippingPostcode) {
         await client.query(
-          `INSERT INTO addresses (user_id, street_address, address_line2, city, state, postcode, country, is_default, address_type)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'shipping')`,
-          [user.id, finalShippingStreetAddress, finalShippingAddressLine2, finalShippingCity, finalShippingState, finalShippingPostcode, finalShippingCountry]
+          `INSERT INTO addresses (user_id, country, ${ADDRESS_COLUMNS.join(', ')}, is_default, address_type)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true, 'shipping')`,
+          [
+            user.id,
+            finalShippingCountry,
+            ...addressValues({
+              street_address: finalShippingStreetAddress,
+              address_line2: finalShippingAddressLine2,
+              city: finalShippingCity,
+              state: finalShippingState,
+              postcode: finalShippingPostcode,
+            }),
+          ]
         );
       }
 
@@ -161,7 +176,7 @@ const createAdmin = async (req, res) => {
     if (!STRONG_PASSWORD_REGEX.test(password)) {
       return res.status(400).json({ message: 'Password must include at least one uppercase letter and one number' });
     }
-    const existing = await pool.query('SELECT id, email, role FROM users WHERE email = $1', [email]);
+    const existing = await pool.query('SELECT id, role FROM users WHERE email_index = $1', [blindIndex('email', email)]);
     const passwordHash = await bcrypt.hash(password, 10);
     const name = fullName || 'Admin';
     if (existing.rows.length > 0) {
@@ -176,23 +191,23 @@ const createAdmin = async (req, res) => {
     let result;
     try {
       result = await pool.query(
-        `INSERT INTO users (email, password_hash, full_name, role, is_active, is_approved)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, email, full_name, role, is_active, is_approved`,
-        [email, passwordHash, name, 'admin', true, true]
+        `INSERT INTO users (email, email_index, password_hash, full_name, role, is_active, is_approved)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, full_name, role, is_active, is_approved`,
+        [encrypt(email), blindIndex('email', email), passwordHash, name, 'admin', true, true]
       );
     } catch (err) {
       if (err.message && err.message.includes('full_name')) {
         result = await pool.query(
-          `INSERT INTO users (email, password_hash, role, is_active, is_approved)
-           VALUES ($1, $2, $3, $4, $5)
-           RETURNING id, email, role, is_active, is_approved`,
-          [email, passwordHash, 'admin', true, true]
+          `INSERT INTO users (email, email_index, password_hash, role, is_active, is_approved)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id, role, is_active, is_approved`,
+          [encrypt(email), blindIndex('email', email), passwordHash, 'admin', true, true]
         );
       } else throw err;
     }
     const row = result.rows[0];
-    const user = { id: row.id, email: row.email, full_name: row.full_name || name, role: 'admin', is_approved: true };
+    const user = { id: row.id, email, full_name: row.full_name || name, role: 'admin', is_approved: true };
     const token = generateToken(row.id);
     res.status(201).json({ message: 'Admin created', user, token });
   } catch (error) {
@@ -209,24 +224,25 @@ const login = async (req, res) => {
       return res.status(400).json({ message: 'Email and password are required' });
     }
 
+    const emailIndex = blindIndex('email', email);
     let result;
     try {
       result = await pool.query(
         `SELECT id, email, password_hash, full_name, role, is_active, is_approved,
                 deletion_requested_at, deletion_scheduled_at
-         FROM users WHERE email = $1`,
-        [email]
+         FROM users WHERE email_index = $1`,
+        [emailIndex]
       );
     } catch (err) {
       if (err.message && /deletion_requested_at|deletion_scheduled_at/i.test(err.message)) {
         result = await pool.query(
-          'SELECT id, email, password_hash, full_name, role, is_active, is_approved FROM users WHERE email = $1',
-          [email]
+          'SELECT id, email, password_hash, full_name, role, is_active, is_approved FROM users WHERE email_index = $1',
+          [emailIndex]
         );
       } else if (err.message && err.message.includes('does not exist')) {
         result = await pool.query(
-          'SELECT id, email, password_hash, role, is_active, is_approved FROM users WHERE email = $1',
-          [email]
+          'SELECT id, email, password_hash, role, is_active, is_approved FROM users WHERE email_index = $1',
+          [emailIndex]
         );
       } else {
         throw err;
@@ -237,7 +253,7 @@ const login = async (req, res) => {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    const user = result.rows[0];
+    const user = decryptFields(result.rows[0]);
     const fullName = user.full_name != null ? user.full_name : user.email;
 
     // Check if account is active
@@ -289,7 +305,7 @@ const getProfile = async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    res.json({ user: result.rows[0] });
+    res.json({ user: decryptFields(result.rows[0]) });
   } catch (error) {
     console.error('Get profile error:', error);
     res.status(500).json({ message: 'Failed to get profile' });
@@ -327,8 +343,8 @@ const forgotPassword = async (req, res) => {
     const normalizedEmail = email.trim().toLowerCase();
 
     const userResult = await pool.query(
-      'SELECT id, is_active, full_name FROM users WHERE email = $1',
-      [normalizedEmail]
+      'SELECT id, is_active, full_name FROM users WHERE email_index = $1',
+      [blindIndex('email', normalizedEmail)]
     );
     const user = userResult.rows[0];
 
@@ -395,7 +411,7 @@ const resetPassword = async (req, res) => {
     const { id: userId, email } = result.rows[0];
 
     // Notify user about password change (best-effort, non-blocking)
-    sendPasswordChangedEmail(email).catch((e) => {
+    sendPasswordChangedEmail(decrypt(email)).catch((e) => {
       console.warn('[auth] password changed notification not sent for user', userId, e && e.message ? e.message : e);
     });
 

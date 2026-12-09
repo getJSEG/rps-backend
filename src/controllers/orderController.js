@@ -19,6 +19,7 @@ const {
 const fedexService = require('../services/fedexService');
 const { isPersistedFedexQuotedServiceType } = require('../utils/fedexQuoteServiceType');
 const { toUsStateCode } = require('../utils/usState');
+const { decryptFields } = require('../utils/piiCrypto');
 const { buildFedexPackagesFromShippableCartItems } = require('../utils/fedexCartPackage');
 const {
   fedexDeliveryEstimateWithProduction,
@@ -398,7 +399,7 @@ async function findAddressForTax(userId, addressId) {
     addressId,
     userId,
   ]);
-  return result.rows[0] ?? null;
+  return decryptFields(result.rows[0]) ?? null;
 }
 
 function guestTaxPostalCode(guestCheckout) {
@@ -1167,8 +1168,10 @@ const createOrderWithPaymentIntent = async (req, res) => {
     if (shippingMode !== 'store_pickup' && shippingComputed.qualifiesForFreeShipping(subtotalSum)) {
       const destination = userId
         ? fedexDestinationFromAddress(
-            (await pool.query('SELECT * FROM addresses WHERE id = $1 AND user_id = $2', [shippingAddressId, userId]))
-              .rows[0]
+            decryptFields(
+              (await pool.query('SELECT * FROM addresses WHERE id = $1 AND user_id = $2', [shippingAddressId, userId]))
+                .rows[0]
+            )
           )
         : fedexDestinationFromAddress(guestShippingSnapshotForFedex);
       cartItems = await cartItemsWithCheapestFedexService(cartItems, destination);

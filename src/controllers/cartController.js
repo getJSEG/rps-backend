@@ -3,6 +3,7 @@ const { calculateCartItemFromInput } = require('../services/pricingService');
 const { computeShippingFromCartItems, computeTaxAndTotal, roundMoney2 } = require('../services/orderTotalsService');
 const { isPersistedFedexQuotedServiceType } = require('../utils/fedexQuoteServiceType');
 const pool = require('../config/database');
+const { decrypt } = require('../utils/piiCrypto');
 const { attachVerifiedDesignsToCartJobs } = require('../services/designService');
 
 function cartContext(req) {
@@ -40,7 +41,7 @@ async function findDefaultTaxPostalCode(userId) {
      LIMIT 1`,
     [userId]
   );
-  return String(result.rows[0]?.postcode || '').trim();
+  return String(decrypt(result.rows[0]?.postcode) || '').trim();
 }
 
 /** Same idea as storefront `cartLineFedexQuotedAmount`: persisted FedEx quote on a cart line. */
