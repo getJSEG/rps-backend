@@ -26,9 +26,17 @@ const {
 const { authenticateToken, optionalAuth, requireAdmin } = require('../middleware/auth');
 const { uploadArtworkFile, uploadGuestArtworkFile } = require('../middleware/upload');
 const { sensitiveLimiter } = require('../middleware/rateLimit');
+const { verifyTurnstile } = require('../middleware/turnstile');
 
-router.post('/', optionalAuth, createOrder);
-router.post('/create-payment-intent', sensitiveLimiter(), optionalAuth, createOrderWithPaymentIntent);
+// Guests must pass Turnstile to create an order; signed-in users already passed it at login.
+router.post('/', optionalAuth, verifyTurnstile({ guestOnly: true }), createOrder);
+router.post(
+  '/create-payment-intent',
+  sensitiveLimiter(),
+  optionalAuth,
+  verifyTurnstile({ guestOnly: true }),
+  createOrderWithPaymentIntent
+);
 router.post('/confirm-stripe-payment', sensitiveLimiter(), optionalAuth, confirmStripePayment);
 router.get('/guest/:id', getGuestOrderByIdWithToken);
 router.post('/guest/:id/request-cancellation', requestGuestOrderCancellation);
