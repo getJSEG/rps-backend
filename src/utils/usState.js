@@ -138,4 +138,11 @@ function stateCodeFromZip(raw) {
   return hit ? hit[2] : '';
 }
 
-module.exports = { toUsStateCode, stateCodeFromZip };
+const US_STATE_CODES = new Set([...Object.values(US_STATE_NAME_TO_CODE), 'PR']);
+
+/** True for a US state, DC or Puerto Rico, given as a code ("TX") or a full name ("Texas"). */
+function isUsState(raw) {
+  return US_STATE_CODES.has(toUsStateCode(raw));
+}
+
+module.exports = { toUsStateCode, stateCodeFromZip, isUsState };

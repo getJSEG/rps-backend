@@ -526,65 +526,6 @@ function cartItemsWithFedexRate(cartItems, selectedRate, selectedServiceType) {
   });
 }
 
-const createOrder = async (req, res) => {
-  try {
-    const { items, shippingAddressId, billingAddressId, paymentMethod, notes } = req.body;
-    const userId = req.user?.id ?? null;
-
-    if (!items || items.length === 0) {
-      return res.status(400).json({ message: 'Order items are required' });
-    }
-
-    let guestCheckout = null;
-    let shipId = shippingAddressId ?? null;
-    let billId = billingAddressId ?? shipId;
-    if (!userId) {
-      const parsed = parseGuestCheckout(req.body);
-      if (parsed.error) {
-        return res.status(400).json({ message: parsed.error });
-      }
-      guestCheckout = parsed.snapshot;
-      const guestSid = readGuestSessionIdFromReq(req);
-      if (guestSid) {
-        guestCheckout = { ...guestCheckout, guestSessionId: guestSid };
-      }
-      shipId = null;
-      billId = null;
-    }
-
-    const normalizedItems = items.map((item) => {
-      const dims = dimensionsFromCartItem(item);
-      return { ...item, width_inches: dims.width_inches, height_inches: dims.height_inches };
-    });
-
-    let totalAmount = 0;
-    for (const item of normalizedItems) {
-      totalAmount += parseFloat(item.unit_price) * parseInt(item.quantity);
-    }
-
-    const orderNumber = generateOrderNumber();
-
-    const completeOrder = await orderRepository.createOrderWithItems({
-      userId,
-      orderNumber,
-      totalAmount,
-      shippingAddressId: shipId,
-      billingAddressId: billId,
-      paymentMethod,
-      notes,
-      guestCheckout,
-      items: normalizedItems,
-    });
-
-    notifyOrderConfirmation(completeOrder.id, { fallbackEmail: guestCheckout?.email || null });
-
-    res.status(201).json({ order: completeOrder });
-  } catch (error) {
-    console.error('Create order error:', error);
-    res.status(500).json({ message: 'Failed to create order' });
-  }
-};
-
 const getOrders = async (req, res) => {
   try {
     const userId = req.user.id;
@@ -1782,7 +1723,6 @@ const refundOrderItemAdmin = async (req, res) => {
 };
 
 module.exports = {
-  createOrder,
   getOrders,
   getOrderById,
   approveOrderItemArtwork,

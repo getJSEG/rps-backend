@@ -644,88 +644,6 @@ async function snapshotOrderShipTo(client, orderId) {
   if (rows[0]) await client.query(SQL.SET_SHIP_TO_STATE, [orderId, toUsStateCode(decrypt(rows[0].state))]);
 }
 
-function itemImageUrlFromBody(item) {
-  return item.image_url || item.product_image || item.productImage || null;
-}
-
-/**
- * @param {object} params
- * @param {number|null} params.userId
- * @param {string} params.orderNumber
- * @param {number} params.totalAmount
- * @param {number|null} params.shippingAddressId
- * @param {number|null} params.billingAddressId
- * @param {string} params.paymentMethod
- * @param {string} [params.notes]
- * @param {object|null} params.guestCheckout
- * @param {Array} params.items - raw body items with product_id, product_name, job_name, quantity, unit_price
- */
-async function createOrderWithItems({
-  userId,
-  orderNumber,
-  totalAmount,
-  shippingAddressId,
-  billingAddressId,
-  paymentMethod,
-  notes,
-  guestCheckout,
-  items,
-}) {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const orderResult = await client.query(SQL.INSERT_ORDER_FULL, [
-      userId,
-      orderNumber,
-      totalAmount,
-      shippingAddressId,
-      billingAddressId,
-      paymentMethod,
-      notes,
-      encryptGuestCheckout(guestCheckout),
-      'awaiting_artwork',
-    ]);
-    const order = orderResult.rows[0];
-    for (const item of items) {
-      const qty = parseInt(item.quantity, 10) || 1;
-      const unit = parseFloat(item.unit_price) || 0;
-      const lineTotal =
-        item.total_price != null && item.total_price !== ''
-          ? parseFloat(item.total_price)
-          : unit * qty;
-      await client.query(SQL.INSERT_ORDER_ITEM_WITH_JOB, [
-        order.id,
-        item.product_id,
-        item.product_name,
-        item.job_name || item.jobName || null,
-        qty,
-        item.unit_price,
-        lineTotal,
-        itemImageUrlFromBody(item),
-        item.width_inches ?? null,
-        item.height_inches ?? null,
-        JSON.stringify(item.selected_modifiers ?? item.selectedModifiers ?? []),
-        item.selection_mode ?? item.selectionMode ?? null,
-        item.graphic_scenario_enabled === true || item.graphicScenarioEnabled === true,
-        item.modifier_total ?? item.modifierTotal ?? 0,
-        item.base_unit_price ?? item.baseUnitPrice ?? item.unit_price ?? unit,
-        item.purchase_option_key ?? item.purchaseOptionKey ?? null,
-        item.purchase_option_label ?? item.purchaseOptionLabel ?? null,
-        item.discount_amount ?? item.discountAmount ?? 0,
-      ]);
-    }
-    await snapshotOrderShipTo(client, order.id);
-    await client.query('COMMIT');
-    const completeOrder = await pool.query(SQL.SELECT_ORDER_WITH_ITEMS_AGG, [order.id]);
-    return decryptOrder(completeOrder.rows[0]);
-  } catch (error) {
-    await client.query('ROLLBACK');
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
 /**
  * @param {number} userId
  * @param {{ status?: string, page?: number, limit?: number }} opts
@@ -1546,7 +1464,6 @@ async function markOrderRefunded({
 }
 
 module.exports = {
-  createOrderWithItems,
   findOrdersForUser,
   findOrderByIdAndUserId,
   findOrderById,

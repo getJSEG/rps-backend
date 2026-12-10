@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const { validate } = require('../middleware/validate');
+const rules = require('../validators/shop');
 const {
-  createOrder,
   getOrders,
   getOrderById,
   approveOrderItemArtwork,
@@ -28,19 +29,20 @@ const { uploadArtworkFile, uploadGuestArtworkFile } = require('../middleware/upl
 const { sensitiveLimiter } = require('../middleware/rateLimit');
 const { verifyTurnstile } = require('../middleware/turnstile');
 
-// Guests must pass Turnstile to create an order; signed-in users already passed it at login.
-router.post('/', optionalAuth, verifyTurnstile({ guestOnly: true }), createOrder);
+// Guests must pass Turnstile to start checkout; signed-in users already passed it at login.
+// Turnstile runs before validate(): it removes turnstileToken from the body once verified.
 router.post(
   '/create-payment-intent',
   sensitiveLimiter(),
   optionalAuth,
   verifyTurnstile({ guestOnly: true }),
+  validate(rules.createPaymentIntent),
   createOrderWithPaymentIntent
 );
-router.post('/confirm-stripe-payment', sensitiveLimiter(), optionalAuth, confirmStripePayment);
-router.get('/guest/:id', getGuestOrderByIdWithToken);
-router.post('/guest/:id/request-cancellation', requestGuestOrderCancellation);
-router.post('/guest/:id/items/:itemId/request-cancellation', requestGuestOrderItemCancellation);
+router.post('/confirm-stripe-payment', sensitiveLimiter(), optionalAuth, validate(rules.confirmStripePayment), confirmStripePayment);
+router.get('/guest/:id', validate(rules.guestOrder), getGuestOrderByIdWithToken);
+router.post('/guest/:id/request-cancellation', validate(rules.guestOrder), requestGuestOrderCancellation);
+router.post('/guest/:id/items/:itemId/request-cancellation', validate(rules.guestOrderItem), requestGuestOrderItemCancellation);
 router.post(
   '/guest/:id/items/:itemId/approve-artwork',
   (req, res, next) => {
@@ -51,10 +53,11 @@ router.post(
   },
   approveGuestOrderItemArtwork
 );
-router.post('/:id/request-cancellation', authenticateToken, requestOrderCancellation);
+router.post('/:id/request-cancellation', authenticateToken, validate(rules.orderId), requestOrderCancellation);
 router.post(
   '/:id/items/:itemId/request-cancellation',
   authenticateToken,
+  validate(rules.orderItem),
   requestOrderItemCancellation
 );
 router.get('/', authenticateToken, getOrders);
@@ -85,7 +88,7 @@ router.post(
 router.put('/admin/:id/order-tracking', authenticateToken, requireAdmin, updateOrderTrackingId);
 router.delete('/admin/:id', authenticateToken, requireAdmin, deleteOrderAdmin);
 // This route should be last to avoid conflicts
-router.get('/:id', authenticateToken, getOrderById);
+router.get('/:id', authenticateToken, validate(rules.orderId), getOrderById);
 
 module.exports = router;
 
