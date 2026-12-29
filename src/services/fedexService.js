@@ -15,6 +15,12 @@ const DEFAULT_RATE_SERVICE_PROBES = [
   'GROUND_HOME_DELIVERY',
 ];
 
+/** Asked one by one, cheapest first, for tiers still missing after the main quote fails. */
+const TIER_FALLBACK_SERVICES = {
+  standard: ['FEDEX_EXPRESS_SAVER', 'FEDEX_2_DAY'],
+  express: ['STANDARD_OVERNIGHT', 'PRIORITY_OVERNIGHT'],
+};
+
 const STORE_ADDRESS_REQUIRED_MESSAGE = 'Shipping will be available once admin add store address.';
 
 let cachedToken = null;
@@ -668,6 +674,7 @@ async function getRateQuotes(destinationInput, packagesInput) {
   const probeDelayMs = fedexRateProbeDelayMs();
   const debugRates = fedexRatesDebugEnabled();
   let baseRates = [];
+  let baseQuoteFailed = false;
   try {
     const basePayload = buildRatePayload({
       shipperAddr,
@@ -679,17 +686,14 @@ async function getRateQuotes(destinationInput, packagesInput) {
     const baseData = await fedexRequest('/rate/v1/rates/quotes', basePayload, { retryOnceOn5xx: true });
     baseRates = ratesFromFedexResponse(baseData);
   } catch (e) {
+    baseQuoteFailed = true;
     if (debugRates) {
       const msg = e instanceof Error ? e.message : String(e);
       console.warn('[FedEx rates] base quote failed, continuing service probes:', msg);
     }
   }
   const probeRateArrays = [];
-  for (let i = 0; i < probes.length; i += 1) {
-    const serviceType = probes[i];
-    if (probeDelayMs > 0 && i > 0) {
-      await new Promise((r) => setTimeout(r, probeDelayMs));
-    }
+  const probeService = async (serviceType) => {
     try {
       const payload = buildRatePayload({
         shipperAddr,
@@ -705,6 +709,26 @@ async function getRateQuotes(destinationInput, packagesInput) {
       if (debugRates) {
         const msg = e instanceof Error ? e.message : String(e);
         console.warn(`[FedEx rates] probe ${serviceType} failed:`, msg);
+      }
+    }
+  };
+  for (let i = 0; i < probes.length; i += 1) {
+    if (probeDelayMs > 0 && i > 0) {
+      await new Promise((r) => setTimeout(r, probeDelayMs));
+    }
+    await probeService(probes[i]);
+  }
+
+  const hasTier = (tierKey) =>
+    probeRateArrays.some((rates) =>
+      rates.some((rate) => shippingTierForServiceType(rate.serviceType)?.key === tierKey)
+    );
+  if (baseQuoteFailed) {
+    for (const [tierKey, services] of Object.entries(TIER_FALLBACK_SERVICES)) {
+      for (const serviceType of services) {
+        if (hasTier(tierKey)) break;
+        if (probeDelayMs > 0) await new Promise((r) => setTimeout(r, probeDelayMs));
+        await probeService(serviceType);
       }
     }
   }
