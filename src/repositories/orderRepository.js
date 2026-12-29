@@ -601,6 +601,19 @@ const SQL = {
           notes = COALESCE(notes, '') || $3
       WHERE id = $4
       RETURNING *`,
+  // Only counts items with a Stripe refund id, so an item merely labelled refunded does not close the order.
+  MARK_ORDER_REFUNDED_IF_ALL_ITEMS_REFUNDED: `UPDATE orders o
+      SET status = 'refunded',
+          payment_status = 'refunded',
+          refunded_at = $1,
+          refund_reason = $2,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE o.id = $3
+        AND NOT EXISTS (
+          SELECT 1 FROM order_items oi
+          WHERE oi.order_id = o.id
+            AND (lower(trim(COALESCE(oi.status, ''))) <> 'refunded' OR oi.stripe_refund_id IS NULL)
+        )`,
   UPDATE_ORDER_STRIPE_PAYMENT_INTENT: `UPDATE orders
       SET stripe_payment_intent_id = COALESCE(stripe_payment_intent_id, $1),
           updated_at = CURRENT_TIMESTAMP
@@ -903,6 +916,11 @@ async function markOrderItemRefunded({
       refundAmount,
       refundCurrency || 'usd',
       suffix,
+      orderId,
+    ]);
+    await client.query(SQL.MARK_ORDER_REFUNDED_IF_ALL_ITEMS_REFUNDED, [
+      refundedAtIso,
+      refundReason || null,
       orderId,
     ]);
     await client.query('COMMIT');

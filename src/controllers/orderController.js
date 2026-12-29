@@ -763,6 +763,12 @@ const updateOrderItemStatus = async (req, res) => {
     if (!VALID_ORDER_STATUSES.includes(String(status).toLowerCase())) {
       return res.status(400).json({ message: 'Invalid status' });
     }
+    // Only a successful Stripe refund (refundOrderItemAdmin) may mark an item refunded.
+    if (String(status).toLowerCase() === 'refunded') {
+      return res.status(400).json({
+        message: 'Set the item to Awaiting refund, then use Refund item to refund it.',
+      });
+    }
 
     const existing = await orderRepository.findOrderByIdAdmin(orderId);
     if (!existing) {
