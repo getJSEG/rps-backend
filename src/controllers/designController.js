@@ -1,6 +1,7 @@
 const path = require('path');
 const pool = require('../config/database');
 const { deleteManyByUrl } = require('../utils/spaces');
+const { toPreviewUrl } = require('../services/artworkPreviewService');
 const {
   saveArtworkBufferToStorage,
   validateArtworkBufferAgainstOrderDimensions,
@@ -11,14 +12,15 @@ const { readGuestSessionId, designOwnerFilter: ownerFilter } = require('../servi
 const DESIGN_COLUMNS = `id, user_id, guest_session_id, product_id, template_id, source, design_state,
   file_url, original_file_url, mime_type, width_px, height_px, approved_at, created_at, updated_at`;
 
-function toDesignDto(row) {
+/** `fileUrl` is a preview image; the design file itself is never sent to the customer. */
+function toDesignDto(req, row) {
   return {
     id: row.id,
     productId: row.product_id,
     templateId: row.template_id,
     source: row.source,
     designState: row.design_state,
-    fileUrl: row.file_url,
+    fileUrl: toPreviewUrl(req, row.file_url),
     hasOriginal: Boolean(row.original_file_url),
     mimeType: row.mime_type,
     widthPx: row.width_px,
@@ -164,7 +166,7 @@ const createDesign = async (req, res) => {
         stored.originalUrl,
       ]
     );
-    return res.status(201).json({ design: toDesignDto(result.rows[0]) });
+    return res.status(201).json({ design: toDesignDto(req, result.rows[0]) });
   } catch (error) {
     await deleteStoredFiles(stored);
     return sendError(res, error, 'Could not save design.');
@@ -210,7 +212,7 @@ const updateDesign = async (req, res) => {
       (u) => u && u !== stored.fileUrl && u !== stored.originalUrl
     );
     if (stale.length) await deleteManyByUrl(stale).catch(() => {});
-    return res.json({ design: toDesignDto(result.rows[0]) });
+    return res.json({ design: toDesignDto(req, result.rows[0]) });
   } catch (error) {
     await deleteStoredFiles(stored);
     return sendError(res, error, 'Could not update design.');
@@ -230,7 +232,7 @@ const approveDesign = async (req, res) => {
       [id, ...owner.params]
     );
     if (result.rowCount === 0) return res.status(404).json({ message: 'Design not found.' });
-    return res.json({ design: toDesignDto(result.rows[0]) });
+    return res.json({ design: toDesignDto(req, result.rows[0]) });
   } catch (error) {
     return sendError(res, error, 'Could not approve design.');
   }
@@ -247,7 +249,7 @@ const getDesign = async (req, res) => {
       [id, ...owner.params]
     );
     if (result.rowCount === 0) return res.status(404).json({ message: 'Design not found.' });
-    return res.json({ design: toDesignDto(result.rows[0]) });
+    return res.json({ design: toDesignDto(req, result.rows[0]) });
   } catch (error) {
     return sendError(res, error, 'Could not load design.');
   }
@@ -255,7 +257,8 @@ const getDesign = async (req, res) => {
 
 /**
  * GET /api/designs/:id/original: the customer's uploaded image (or the design itself when there is none), streamed
- * through the API so the editor can load it without storage CORS rules. Owner only.
+ * through the API so the editor can load it without storage CORS rules. Owner only. Designs made in the editor are
+ * reopened from design_state, so their exported file is not served here.
  */
 const getDesignOriginal = async (req, res) => {
   const id = parseId(req.params.id);
@@ -263,7 +266,8 @@ const getDesignOriginal = async (req, res) => {
   try {
     const owner = ownerFilter(req, 2);
     const result = await pool.query(
-      `SELECT COALESCE(original_file_url, file_url) AS url FROM designs WHERE id = $1 AND ${owner.sql}`,
+      `SELECT COALESCE(original_file_url, file_url) AS url FROM designs
+       WHERE id = $1 AND source = 'uploaded' AND ${owner.sql}`,
       [id, ...owner.params]
     );
     const url = result.rows[0]?.url;
