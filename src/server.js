@@ -308,6 +308,8 @@ const couponRoutes = require('./routes/coupons');
 const designRoutes = require('./routes/designs');
 const helpCenterRoutes = require('./routes/helpCenter');
 const nexusRoutes = require('./routes/nexus');
+const artworkPreviewRoutes = require('./routes/artworkPreview');
+const { PREVIEW_PATH } = require('./services/artworkPreviewService');
 
 const app = express();
 // Railway sits behind one proxy; trust it so req.ip is the real client IP (needed for rate limiting).
@@ -342,6 +344,9 @@ const { handleStripeWebhook } = require('./controllers/orderController');
 app.use('/api/stripe/webhook', express.raw({ type: 'application/json' }), handleStripeWebhook);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Before the global limit: previews have their own.
+app.use(PREVIEW_PATH, artworkPreviewRoutes);
 
 // Global rate limit for all API routes (tier limits for auth/payments/uploads are in the routes).
 const { globalLimiter } = require('./middleware/rateLimit');

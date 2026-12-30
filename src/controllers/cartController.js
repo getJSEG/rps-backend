@@ -5,6 +5,7 @@ const { isPersistedFedexQuotedServiceType } = require('../utils/fedexQuoteServic
 const pool = require('../config/database');
 const { decrypt } = require('../utils/piiCrypto');
 const { attachVerifiedDesignsToCartJobs } = require('../services/designService');
+const { withPreviewCartItem } = require('../services/artworkPreviewService');
 
 function cartContext(req) {
   const userId = req.user?.id ?? null;
@@ -112,7 +113,7 @@ const addToCart = async (req, res) => {
       });
     }
     const cartItem = await cartRepository.insertCartItem(userId, guestSessionId, itemData);
-    res.status(201).json({ cartItem });
+    res.status(201).json({ cartItem: withPreviewCartItem(req, cartItem) });
   } catch (error) {
     console.error('Add to cart error:', error);
     const code = /required|invalid|must|missing|not found|supported/i.test(String(error.message || '')) ? 400 : 500;
@@ -132,7 +133,7 @@ const getCart = async (req, res) => {
     const items = userId
       ? await cartRepository.findCartItemsByUserId(userId)
       : await cartRepository.findCartItemsByGuestSession(guestSessionId);
-    res.json({ cartItems: items, isAdminView: false });
+    res.json({ cartItems: items.map((item) => withPreviewCartItem(req, item)), isAdminView: false });
   } catch (error) {
     console.error('Get cart error:', error);
     res.status(500).json({ message: 'Failed to get cart' });
@@ -185,7 +186,7 @@ const updateCartItem = async (req, res) => {
       ? await cartRepository.updateCartItemDataByUser(id, userId, itemData)
       : await cartRepository.updateCartItemDataByGuest(id, guestSessionId, itemData);
     if (result.rowCount === 0) return res.status(404).json({ message: 'Cart item not found' });
-    res.json({ cartItem: result.row });
+    res.json({ cartItem: withPreviewCartItem(req, result.row) });
   } catch (error) {
     console.error('Update cart error:', error);
     const code = /required|invalid|must|missing|not found|supported/i.test(String(error.message || '')) ? 400 : 500;

@@ -28,6 +28,7 @@ const {
 const Stripe = require('stripe');
 const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SECRET_KEY) : null;
 const { deleteManyByUrl } = require('../utils/spaces');
+const { toPreviewUrl, withPreviewItem, withPreviewOrder } = require('../services/artworkPreviewService');
 const {
   notifyOrderConfirmation,
   notifyOrderStatusChange,
@@ -531,7 +532,7 @@ const getOrders = async (req, res) => {
     const userId = req.user.id;
     const { status, page = 1, limit = 20 } = req.query;
     const orders = await orderRepository.findOrdersForUser(userId, { status, page, limit });
-    res.json({ orders });
+    res.json({ orders: orders.map((order) => withPreviewOrder(req, order)) });
   } catch (error) {
     console.error('Get orders error:', error);
     res.status(500).json({ message: 'Failed to fetch orders' });
@@ -546,7 +547,7 @@ const getOrderById = async (req, res) => {
     if (!order) {
       return res.status(404).json({ message: 'Order not found' });
     }
-    res.json({ order });
+    res.json({ order: withPreviewOrder(req, order) });
   } catch (error) {
     console.error('Get order error:', error);
     res.status(500).json({ message: 'Failed to fetch order' });
@@ -615,7 +616,7 @@ const approveOrderItemArtwork = async (req, res) => {
     );
     return res.status(200).json({
       orderItemId: row.id,
-      customerArtworkUrl: row.customer_artwork_url,
+      customerArtworkUrl: toPreviewUrl(req, row.customer_artwork_url),
       orderId: row.order_id,
       ...(advanced?.status ? { orderStatus: advanced.status } : {}),
       ...(itemAdvanced?.status ? { itemStatus: itemAdvanced.status } : {}),
@@ -671,7 +672,7 @@ const approveGuestOrderItemArtwork = async (req, res) => {
     );
     return res.status(200).json({
       orderItemId: row.id,
-      customerArtworkUrl: row.customer_artwork_url,
+      customerArtworkUrl: toPreviewUrl(req, row.customer_artwork_url),
       orderId: row.order_id,
       ...(advanced?.status ? { orderStatus: advanced.status } : {}),
       ...(itemAdvanced?.status ? { itemStatus: itemAdvanced.status } : {}),
@@ -1325,7 +1326,7 @@ const getGuestOrderByIdWithToken = async (req, res) => {
     const tokenHash = hashGuestTrackingToken(token);
     const order = await orderRepository.findGuestOrderByIdAndTokenHash(id, tokenHash);
     if (!order) return res.status(404).json({ message: 'Order not found' });
-    return res.json({ order });
+    return res.json({ order: withPreviewOrder(req, order) });
   } catch (error) {
     console.error('Get guest order by token error:', error);
     return res.status(500).json({ message: 'Failed to fetch guest order' });
@@ -1450,7 +1451,7 @@ const requestOrderCancellation = async (req, res) => {
 
     const updated = await orderRepository.updateOrderStatusById(id, 'cancellation_requested');
     if (!updated) return res.status(404).json({ message: 'Order not found' });
-    return res.json({ order: updated });
+    return res.json({ order: withPreviewOrder(req, updated) });
   } catch (error) {
     console.error('Request order cancellation error:', error);
     return res.status(500).json({ message: 'Failed to request cancellation' });
@@ -1486,7 +1487,7 @@ const requestGuestOrderCancellation = async (req, res) => {
 
     const updated = await orderRepository.updateOrderStatusById(id, 'cancellation_requested');
     if (!updated) return res.status(404).json({ message: 'Order not found' });
-    return res.json({ order: updated });
+    return res.json({ order: withPreviewOrder(req, updated) });
   } catch (error) {
     console.error('Request guest order cancellation error:', error);
     return res.status(500).json({ message: 'Failed to request cancellation' });
@@ -1511,7 +1512,7 @@ const requestOrderItemCancellation = async (req, res) => {
     const order = await orderRepository.findOrderByIdAndUserId(orderId, userId);
     if (!order) return res.status(404).json({ message: 'Order not found' });
     const result = await orderRepository.requestOrderItemCancellation(orderId, itemId);
-    return res.json(result);
+    return res.json({ ...result, item: withPreviewItem(req, result.item), order: withPreviewOrder(req, result.order) });
   } catch (error) {
     return itemCancelHttpError(res, error);
   }
@@ -1530,7 +1531,7 @@ const requestGuestOrderItemCancellation = async (req, res) => {
     const order = await orderRepository.findGuestOrderByIdAndTokenHash(orderId, tokenHash);
     if (!order) return res.status(404).json({ message: 'Order not found' });
     const result = await orderRepository.requestOrderItemCancellation(orderId, itemId);
-    return res.json(result);
+    return res.json({ ...result, item: withPreviewItem(req, result.item), order: withPreviewOrder(req, result.order) });
   } catch (error) {
     return itemCancelHttpError(res, error);
   }
