@@ -41,12 +41,12 @@ function roundMoney2(n) {
 }
 
 /**
- * In-memory order for a per-item refund email. Totals are the refunded line + tax on
- * that line only (no shipping). original_total_amount keeps "Partial refund" correct.
+ * In-memory order for a per-item refund email. Totals are the refunded line, its shipping
+ * share and the tax on both. original_total_amount keeps "Partial refund" correct.
  */
 function buildItemRefundEmailOrder(
   fullOrder,
-  { itemId = null, refundAmount, refundedAt = null, refundReason = null } = {}
+  { itemId = null, refundAmount, refundShipping = 0, refundedAt = null, refundReason = null } = {}
 ) {
   const items = Array.isArray(fullOrder.items) ? fullOrder.items : [];
   const targetId = Number(itemId);
@@ -58,7 +58,8 @@ function buildItemRefundEmailOrder(
 
   const line = roundMoney2(refundedItems[0].total_price);
   const refunded = roundMoney2(refundAmount != null ? refundAmount : line);
-  const tax = roundMoney2(Math.max(0, refunded - line));
+  const shipping = roundMoney2(refundShipping);
+  const tax = roundMoney2(Math.max(0, refunded - line - shipping));
 
   return {
     ...fullOrder,
@@ -68,10 +69,12 @@ function buildItemRefundEmailOrder(
     refund_reason: refundReason || fullOrder.refund_reason || 'requested_by_customer',
     subtotal_amount: line,
     tax_amount: tax,
-    shipping_charge: 0,
+    shipping_charge: shipping,
+    // The share is of the shipping actually paid, so the coupon must not be shown again.
+    coupon_shipping_discount_amount: 0,
     original_total_amount: fullOrder.original_total_amount ?? fullOrder.total_amount,
     total_amount: refunded,
-    emailHideShipping: true,
+    emailHideShipping: shipping <= 0,
   };
 }
 
@@ -192,12 +195,12 @@ async function notifyOrderStatusChange(
  * not go through notifyOrderStatusChange, because item refunds are independent of that.
  *
  * The in-memory clone lists only the refunded line, uses this refund's amount/date, and
- * rebuilds subtotal/tax/total to that line (no shipping) so the email totals match.
+ * rebuilds subtotal/shipping/tax/total to that line so the email totals match.
  * @returns {Promise<{ sent: boolean, skipped?: string, error?: string }>}
  */
 async function notifyOrderItemRefunded(
   orderId,
-  { itemId, refundAmount, refundedAt = null, refundReason = null, guestToken = null } = {}
+  { itemId, refundAmount, refundShipping = 0, refundedAt = null, refundReason = null, guestToken = null } = {}
 ) {
   try {
     if (!(await isEmailNotificationsEnabled())) {
@@ -211,6 +214,7 @@ async function notifyOrderItemRefunded(
     const clonedOrder = buildItemRefundEmailOrder(fullOrder, {
       itemId,
       refundAmount,
+      refundShipping,
       refundedAt,
       refundReason,
     });
