@@ -19,6 +19,7 @@ const {
 const fedexService = require('../services/fedexService');
 const { isPersistedFedexQuotedServiceType } = require('../utils/fedexQuoteServiceType');
 const { toUsStateCode } = require('../utils/usState');
+const { itemRefundBreakdown } = require('../utils/itemRefund');
 const { decryptFields } = require('../utils/piiCrypto');
 const { buildFedexPackagesFromShippableCartItems } = require('../utils/fedexCartPackage');
 const {
@@ -98,13 +99,6 @@ function roundMoney2(n) {
 
 const MAX_ORDER_MONEY = 999_999_999_999.99;
 const MAX_LINE_QTY = 1_000_000;
-
-/** Line total + tax on that line. Shipping is not included. */
-function itemRefundAmountWithTax(itemTotal, taxPercentage) {
-  const line = roundMoney2(itemTotal);
-  const tax = roundMoney2(line * (Number(taxPercentage) || 0) / 100);
-  return roundMoney2(line + tax);
-}
 
 function buildGuestTrackingUrl(req, orderId, token) {
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
@@ -1673,8 +1667,8 @@ const refundOrderItemAdmin = async (req, res) => {
       });
     }
 
-    const refundAmount = itemRefundAmountWithTax(item.total_price, order.tax_percentage);
-    const refundCents = Math.round(refundAmount * 100);
+    const breakdown = itemRefundBreakdown(order, itemId);
+    const refundCents = Math.round(breakdown.total * 100);
     if (!Number.isFinite(refundCents) || refundCents <= 0) {
       return res.status(400).json({ message: 'Item refund amount is invalid.' });
     }
@@ -1708,6 +1702,7 @@ const refundOrderItemAdmin = async (req, res) => {
     notifyOrderItemRefunded(orderId, {
       itemId,
       refundAmount: recordedAmount,
+      refundShipping: breakdown.shipping,
       refundedAt: refundedAtIso,
       refundReason,
     });

@@ -24,6 +24,7 @@ const pool = require('../src/config/database');
 const orderRepository = require('../src/repositories/orderRepository');
 const notifications = require('../src/services/orderNotifications');
 const { buildItemRefundEmailOrder } = notifications;
+const { itemRefundBreakdown } = require('../src/utils/itemRefund');
 const emailService = require('../src/services/emailService');
 const templates = require('../src/services/email/emailTemplates');
 const { getStatusMeta } = require('../src/services/email/emailStatusRegistry');
@@ -151,11 +152,13 @@ function buildItemRefundFixture(order) {
     unit_price: 0,
     total_price: 0,
   };
-  const line = Math.round((Number(item.total_price) || 0) * 100) / 100;
-  const tax = Math.round((line * (Number(order.tax_percentage) || 0)) / 100 * 100) / 100;
-  const refundAmount = Math.round((line + tax) * 100) / 100;
+  // Always preview the first line as if nothing on the order had been refunded yet.
+  const { line, shipping, tax, total: refundAmount } = itemRefundBreakdown(
+    { ...order, refund_amount: 0, items: items.map((row) => ({ ...row, refund_amount: 0 })) },
+    item.id
+  );
   return (
-    buildItemRefundEmailOrder(order, { refundAmount }) || {
+    buildItemRefundEmailOrder(order, { refundAmount, refundShipping: shipping }) || {
       ...order,
       items: [item],
       refund_amount: refundAmount,
