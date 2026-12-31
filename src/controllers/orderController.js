@@ -747,7 +747,7 @@ const updateOrderStatus = async (req, res) => {
       );
     }
 
-    const updated = await orderRepository.updateOrderStatusById(id, status.toLowerCase());
+    const updated = await orderRepository.updateOrderAndItemsStatusById(id, status.toLowerCase());
     if (!updated) {
       return res.status(404).json({ message: 'Order not found' });
     }
@@ -758,7 +758,7 @@ const updateOrderStatus = async (req, res) => {
       previousHasTracking: Boolean(String(existing.order_tracking_id || '').trim()),
     });
 
-    res.json({ order: updated });
+    res.json({ order: updated, items: await orderRepository.listOrderItemStatuses(id) });
   } catch (error) {
     console.error('Update order status error:', error);
     res.status(500).json({ message: 'Failed to update order status' });
@@ -1472,9 +1472,12 @@ const requestOrderCancellation = async (req, res) => {
       return res.status(400).json({ message: 'This order cannot be cancelled at its current stage.' });
     }
 
-    const updated = await orderRepository.updateOrderStatusById(id, 'cancellation_requested');
+    const updated = await orderRepository.updateOrderAndItemsStatusById(id, 'cancellation_requested');
     if (!updated) return res.status(404).json({ message: 'Order not found' });
-    return res.json({ order: withPreviewOrder(req, updated) });
+    return res.json({
+      order: withPreviewOrder(req, updated),
+      items: await orderRepository.listOrderItemStatuses(id),
+    });
   } catch (error) {
     console.error('Request order cancellation error:', error);
     return res.status(500).json({ message: 'Failed to request cancellation' });
@@ -1508,7 +1511,7 @@ const requestGuestOrderCancellation = async (req, res) => {
       return res.status(400).json({ message: 'This order cannot be cancelled at its current stage.' });
     }
 
-    const updated = await orderRepository.updateOrderStatusById(id, 'cancellation_requested');
+    const updated = await orderRepository.updateOrderAndItemsStatusById(id, 'cancellation_requested');
     if (!updated) return res.status(404).json({ message: 'Order not found' });
     return res.json({ order: withPreviewOrder(req, updated) });
   } catch (error) {
@@ -1644,6 +1647,7 @@ const refundOrderAdmin = async (req, res) => {
 
     return res.json({
       order: updated || { ...order, status: 'refunded' },
+      items: await orderRepository.listOrderItemStatuses(id),
       refund: {
         id: refund.id,
         amount: Number(refund.amount || 0) / 100,
