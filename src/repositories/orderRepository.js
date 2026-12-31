@@ -439,6 +439,26 @@ const SQL = {
        SET status = $1
        WHERE id = $2 AND order_id = $3
        RETURNING id, order_id, status`,
+  SELECT_ORDER_STATUS_FOR_UPDATE: `SELECT status FROM orders WHERE id = $1 FOR UPDATE`,
+  // $2 = new order status, $3 = previous order status.
+  // Refunded lines never change. Lines cancelled or in a refund on their own are kept, unless
+  // they got that status from the whole order or the whole order is entering the refund flow.
+  SYNC_ORDER_ITEM_STATUSES: `UPDATE order_items
+       SET status = $2::text
+       WHERE order_id = $1
+         AND stripe_refund_id IS NULL
+         AND lower(trim(COALESCE(status, ''))) <> 'refunded'
+         AND (
+           lower(trim(COALESCE(status, ''))) NOT IN ('cancelled', 'canceled', 'cancellation_requested', 'awaiting_refund')
+           OR lower(trim(COALESCE(status, ''))) = $3::text
+           OR (
+             lower(trim(COALESCE(status, ''))) IN ('cancellation_requested', 'awaiting_refund')
+             AND (
+               $2::text IN ('cancellation_requested', 'awaiting_refund', 'refunded')
+               OR $3::text IN ('cancellation_requested', 'awaiting_refund')
+             )
+           )
+         )`,
   SET_ORDER_ITEM_CUSTOMER_ARTWORK: `UPDATE order_items SET customer_artwork_url = $1, design_id = $3 WHERE id = $2`,
   ADVANCE_DESIGNED_ORDER_ITEMS_TO_PROCESSING: `UPDATE order_items
        SET status = 'processing'
@@ -778,6 +798,51 @@ async function updateOrderStatusById(orderId, statusLower) {
 }
 
 /**
+ * Run an UPDATE that changes orders.status and give the order's lines the same status,
+ * in one transaction.
+ * @param {string|number} orderId
+ * @param {string} nextStatus
+ * @param {(client: object) => Promise<object>} updateOrder runs the orders UPDATE on the client
+ * @returns {Promise<object>} the result of updateOrder
+ */
+async function withItemStatusSync(orderId, nextStatus, updateOrder) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const previous = await client.query(SQL.SELECT_ORDER_STATUS_FOR_UPDATE, [orderId]);
+    const result = await updateOrder(client);
+    if (result.rowCount > 0) {
+      await client.query(SQL.SYNC_ORDER_ITEM_STATUSES, [
+        orderId,
+        nextStatus,
+        normalizeStatusKey(previous.rows[0]?.status),
+      ]);
+    }
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Set the whole order's status and move its lines to the same status. */
+async function updateOrderAndItemsStatusById(orderId, statusLower) {
+  const result = await withItemStatusSync(orderId, statusLower, (client) =>
+    client.query(SQL.UPDATE_ORDER_STATUS, [statusLower, orderId])
+  );
+  return decryptOrder(result.rows[0]) ?? null;
+}
+
+/** @returns {Promise<Array<{ id: number, status: string }>>} */
+async function listOrderItemStatuses(orderId) {
+  const items = await listOrderItemsByOrderId(orderId);
+  return items.map(({ id, status }) => ({ id, status }));
+}
+
+/**
  * Admin: set status for a single order line (independent of order.status).
  * @returns {Promise<{ id: number, order_id: number, status: string }|null>}
  */
@@ -963,13 +1028,15 @@ async function updateOrderAfterFedexShipmentCreated(orderId, payload) {
     trackingNumber,
     orderStatus = 'shipped',
   } = payload || {};
-  const result = await pool.query(SQL.UPDATE_ORDER_FEDEX_SHIPMENT_CREATED, [
-    orderId,
-    fedexShipmentId ?? null,
-    shippingLabelUrl ?? null,
-    trackingNumber ?? null,
-    orderStatus,
-  ]);
+  const result = await withItemStatusSync(orderId, orderStatus, (client) =>
+    client.query(SQL.UPDATE_ORDER_FEDEX_SHIPMENT_CREATED, [
+      orderId,
+      fedexShipmentId ?? null,
+      shippingLabelUrl ?? null,
+      trackingNumber ?? null,
+      orderStatus,
+    ])
+  );
   return result.rows[0] ?? null;
 }
 
@@ -1334,12 +1401,9 @@ async function findGuestOrderByIdAndTokenHash(orderId, tokenHash) {
  * the caller knows whether it owns the confirmation email.
  */
 async function markOrderPaidFromStripe(orderId, paidAtIso, paymentIntentId = null) {
-  const result = await pool.query(SQL.UPDATE_ORDER_STRIPE_PAID, [
-    'paid',
-    'awaiting_artwork',
-    paidAtIso,
-    orderId,
-  ]);
+  const result = await withItemStatusSync(orderId, 'awaiting_artwork', (client) =>
+    client.query(SQL.UPDATE_ORDER_STRIPE_PAID, ['paid', 'awaiting_artwork', paidAtIso, orderId])
+  );
   if (paymentIntentId) {
     await pool.query(SQL.UPDATE_ORDER_STRIPE_PAYMENT_INTENT, [String(paymentIntentId), orderId]);
   }
@@ -1467,17 +1531,19 @@ async function markOrderRefunded({
   const suffix = ` | Refunded via Stripe ${refundId} (${refundAmount} ${String(
     refundCurrency || 'usd'
   ).toUpperCase()}) ${refundedAtIso}`;
-  const result = await pool.query(SQL.UPDATE_ORDER_REFUNDED, [
-    'refunded',
-    'refunded',
-    refundId,
-    refundAmount,
-    refundedAtIso,
-    refundCurrency || 'usd',
-    refundReason || null,
-    suffix,
-    orderId,
-  ]);
+  const result = await withItemStatusSync(orderId, 'refunded', (client) =>
+    client.query(SQL.UPDATE_ORDER_REFUNDED, [
+      'refunded',
+      'refunded',
+      refundId,
+      refundAmount,
+      refundedAtIso,
+      refundCurrency || 'usd',
+      refundReason || null,
+      suffix,
+      orderId,
+    ])
+  );
   return decryptOrder(result.rows[0]) ?? null;
 }
 
@@ -1489,7 +1555,8 @@ module.exports = {
   findAllOrdersAdmin,
   findOrderByIdAdmin,
   findOrderForNotification,
-  updateOrderStatusById,
+  updateOrderAndItemsStatusById,
+  listOrderItemStatuses,
   updateOrderItemStatusById,
   findOrderItemById,
   requestOrderItemCancellation,
