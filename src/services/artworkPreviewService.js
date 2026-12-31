@@ -10,7 +10,7 @@ const sharp = require('sharp');
 
 const PREVIEW_PATH = '/api/artwork-preview';
 const PREVIEW_MAX_PX = 1000;
-const PREVIEW_JPEG_QUALITY = 70;
+const PREVIEW_JPEG_QUALITY = 85;
 /** Large-format print files exceed sharp's default pixel limit; the output is always small. */
 const MAX_INPUT_PIXELS = 1_000_000_000;
 const MAX_CACHED_PREVIEWS = 200;
@@ -121,12 +121,21 @@ async function renderPdfFirstPage(buffer) {
   }
 }
 
+/** Small SVGs are drawn at a higher density so the preview is sharp; 72 is sharp's default. */
+async function svgDensity(input, options) {
+  const { format, width, height } = await sharp(input, options).metadata();
+  if (format !== 'svg' || !width || !height) return undefined;
+  return Math.min(100000, Math.max(72, (72 * PREVIEW_MAX_PX) / Math.max(width, height)));
+}
+
 async function renderPreview(url) {
   const original = await readOriginal(url);
   const isPdf = original.subarray(0, 1024).includes('%PDF-');
   const input = isPdf ? await renderPdfFirstPage(original) : original;
   // `unlimited`: editor designs embed photos, which makes SVGs larger than the parser's default limit.
-  return sharp(input, { unlimited: true, limitInputPixels: MAX_INPUT_PIXELS })
+  const options = { unlimited: true, limitInputPixels: MAX_INPUT_PIXELS };
+  const density = await svgDensity(input, options);
+  return sharp(input, density ? { ...options, density } : options)
     .rotate()
     .resize({ width: PREVIEW_MAX_PX, height: PREVIEW_MAX_PX, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#ffffff' })
