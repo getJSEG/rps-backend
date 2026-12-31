@@ -86,6 +86,21 @@ function isOrderStatusLocked(currentStatus) {
   return s === 'completed' || s === 'complete' || s === 'delivered' || s === 'refunded';
 }
 
+/** Refunded never unlocks: Stripe has already returned the money. */
+function isRefundedStatus(currentStatus) {
+  return String(currentStatus || '').toLowerCase() === 'refunded';
+}
+
+/**
+ * Whether an admin status change must be refused. A completed order or item may be changed only
+ * when the admin confirmed an override (`override: true` in the request body).
+ */
+function isStatusChangeBlocked(currentStatus, override) {
+  if (!isOrderStatusLocked(currentStatus)) return false;
+  if (isRefundedStatus(currentStatus)) return true;
+  return override !== true;
+}
+
 function generateOrderNumber() {
   return `ORD-${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
 }
@@ -705,7 +720,7 @@ const getOrderByIdAdmin = async (req, res) => {
 const updateOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status, override } = req.body;
 
     if (!status) {
       return res.status(400).json({ message: 'Status is required' });
@@ -719,10 +734,17 @@ const updateOrderStatus = async (req, res) => {
     if (!existing) {
       return res.status(404).json({ message: 'Order not found' });
     }
-    if (isOrderStatusLocked(existing.status)) {
+    if (isStatusChangeBlocked(existing.status, override)) {
       return res.status(400).json({
-        message: 'This order is completed and its status cannot be changed.',
+        message: isRefundedStatus(existing.status)
+          ? 'This order is refunded and its status cannot be changed.'
+          : 'This order is completed. Confirm an override to change its status.',
       });
+    }
+    if (isOrderStatusLocked(existing.status)) {
+      console.info(
+        `Admin ${req.user?.id ?? 'unknown'} overrode order ${id} status: ${existing.status} -> ${status.toLowerCase()}`
+      );
     }
 
     const updated = await orderRepository.updateOrderStatusById(id, status.toLowerCase());
@@ -747,7 +769,7 @@ const updateOrderItemStatus = async (req, res) => {
   try {
     const orderId = parseInt(String(req.params.id), 10);
     const itemId = parseInt(String(req.params.itemId), 10);
-    const { status } = req.body;
+    const { status, override } = req.body;
 
     if (!Number.isFinite(orderId) || orderId <= 0 || !Number.isFinite(itemId) || itemId <= 0) {
       return res.status(400).json({ message: 'Invalid order or line item id.' });
@@ -772,10 +794,17 @@ const updateOrderItemStatus = async (req, res) => {
 
     const items = Array.isArray(existing.items) ? existing.items : [];
     const line = items.find((row) => Number(row.id) === itemId);
-    if (line && isOrderStatusLocked(line.status)) {
+    if (line && isStatusChangeBlocked(line.status, override)) {
       return res.status(400).json({
-        message: 'This item is refunded and its status cannot be changed.',
+        message: isRefundedStatus(line.status)
+          ? 'This item is refunded and its status cannot be changed.'
+          : 'This item is completed. Confirm an override to change its status.',
       });
+    }
+    if (line && isOrderStatusLocked(line.status)) {
+      console.info(
+        `Admin ${req.user?.id ?? 'unknown'} overrode order ${orderId} item ${itemId} status: ${line.status} -> ${String(status).toLowerCase()}`
+      );
     }
 
     const updated = await orderRepository.updateOrderItemStatusById(
